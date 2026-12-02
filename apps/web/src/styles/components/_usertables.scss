@@ -51,6 +51,7 @@ svg:not(#svg_boppad) {
         }
         .send-curve {
           flex: 1;
+          max-width: none;
         }
       }
       input[type=file] {
@@ -76,24 +77,43 @@ svg:not(#svg_boppad) {
 
 .usercurves {
 
-  .table-buttons {
+  .usercurves-header {
     display: flex;
-    width: 94%;
-    padding: 0px 0 10px 10px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 10px 0;
+    font-size: 16px;
 
-    button {
-      flex: 0 auto;
-      font-size: 8px;
-      margin: 0 2px;
-
-      &:first-child {
-        margin-left: 0;
-      }
-      &:last-child {
-        margin-right: 0;
-      }
+    .close {
+      position: static;
+      flex: 0 0 27px;
+      width: 27px;
+      height: 27px;
+      padding: 0;
+      font-size: 18px;
+      line-height: 1;
     }
   }
+
+  .table-buttons {
+    display: flex;
+    gap: 5px;
+    padding: 10px;
+
+    button {
+      flex: 1;
+      height: 27px;
+      padding: 0;
+    }
+  }
+
+  #velocitycurves {
+    padding: 0 10px;
+  }
+}
+
+body .usertables .modal-inner > [data-modal-close] {
+  display: none;
 }
 
 body[data-connected="true"] .device-hint {

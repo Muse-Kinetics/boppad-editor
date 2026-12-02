@@ -37,7 +37,7 @@ import convert from "./modules/convertStoredPresets"
 import { updateVersionDisplay } from "./modules/firmwareUpdater"
 import activateQuadrant from './modules/activateQuadrant'
 
-globalThis.BOPPAD_EDITOR_VERSION = '1.3.0'
+globalThis.BOPPAD_EDITOR_VERSION = '1.3.1'
 globalThis.BOPPAD_FIRMWARE_VERSION = '3.0.4'
 globalThis.BOPPAD_BETA = false
 
@@ -557,55 +557,50 @@ function init(callback){
 		e.stopPropagation();
 	});
 
+	// One modal instance for the app: a new one per open stacked document listeners and broke a second open.
+	let modal, onModalOpen
+
+	function openModal(name, target, onOpen){
+		modal = modal || new VanillaModal({ clickOutside: false, onOpen: () => onModalOpen && onModalOpen() })
+		if(modal.isOpen) return
+
+		onModalOpen = onOpen
+		modal.dom.modal.className = 'modal ' + name
+		modal.open(target)
+	}
+
 	$('#preferences').on('click', 'button', (e) => {
-		let button = $(e.target), buttonID = button.attr('id'), action = e.target.dataset.action, modal
+		let button = $(e.target), buttonID = button.attr('id'), action = e.target.dataset.action
 
 		switch(action){
 			case 'usertables':
 				$(document).trigger('beforecurvetableopen')
-
-				modal = new VanillaModal({
-					clickOutside: false,
-					onOpen: () => $(document).trigger('modalcurvetableopen', [e.target.id])
-				})
-
-				// remove all classes on modal
-				Array.from(modal.dom.modal.classList).forEach((c,i,a) => modal.dom.modal.classList.remove(c))
-				modal.dom.modal.classList.add('modal')
-				modal.dom.modal.classList.add('usertables')
-				modal.open('#usercurves')
+				openModal('usertables', '#usercurves', () => $(document).trigger('modalcurvetableopen', [e.target.id]))
 				break;
 
 			case 'prefs':
-				modal = new VanillaModal({
-					clickOutside: false,
-					onOpen: () => {
-						$('#sensitivity_global').trigger('change')
-						// built midi-thru ports select
-						
-						// clear options if device connected
-						if(midi.isConnected()) {
-							$('#midithru').empty()
-						}
-						// build dropdown from available ports
-						$.each(globalThis.midithruports, (i, item) => {
-							$('#midithru').append($('<option>', { 
-								value: item.value,
-								label : item.label 
-							}));
-
-							if(globalThis.boppadthru?.name === 'none') return
-							// set currently selected port as selected
-							if(item.value === globalThis.boppadthru?.name) {
-								$('#midithru').find(`option[value='${globalThis.boppadthru?.name}']`).attr('selected','selected')
-							}
-						});
+				openModal('preferences', '#prefs', () => {
+					$('#sensitivity_global').trigger('change')
+					// built midi-thru ports select
+					
+					// clear options if device connected
+					if(midi.isConnected()) {
+						$('#midithru').empty()
 					}
+					// build dropdown from available ports
+					$.each(globalThis.midithruports, (i, item) => {
+						$('#midithru').append($('<option>', { 
+							value: item.value,
+							label : item.label 
+						}));
+
+						if(globalThis.boppadthru?.name === 'none') return
+						// set currently selected port as selected
+						if(item.value === globalThis.boppadthru?.name) {
+							$('#midithru').find(`option[value='${globalThis.boppadthru?.name}']`).attr('selected','selected')
+						}
+					});
 				})
-				Array.from(modal.dom.modal.classList).forEach((c) => modal.dom.modal.classList.remove(c))
-				modal.dom.modal.classList.add('modal')
-				modal.dom.modal.classList.add('preferences')
-				modal.open('#prefs')
 		}
 	})
 
@@ -886,15 +881,9 @@ init(function(){
 		});
 	})
 
-// electron class and windows warning
+// electron class
 	if(isElectron()){
 		document.body.classList.add('electron')
-	} else if(navigator.platform === 'Win32' && navigator.appVersion.match(/.*Chrome\/([0-9\.]+)/)[1] < "61"){
-		document.body.classList.add('windows-chrome-flag-warning')
-		$('.windows-warning').find('a').on('click', function(e) {
-			document.body.classList.remove('windows-chrome-flag-warning')
-			e.preventDefault()
-		})
 	}
 
 	document.querySelector('#logo h1').textContent = (globalThis.BOPPAD_BETA) ? 'BetaPad' : 'BopPad';

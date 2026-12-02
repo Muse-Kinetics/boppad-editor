@@ -1,0 +1,160 @@
+<!doctype html>
+<!--
+	SPDX-License-Identifier: MPL-2.0
+	Copyright (c) 2026 KMI Music, Inc.
+
+	The editor's MIDI session lives in this frame so that it can be replaced for a
+	freshly enumerated port list. midiSession.js is the other half, and says why.
+
+	Standalone on purpose: no build step and no imports, so it behaves the same
+	from file:// in the desktop app and over https in the browser.
+-->
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>BopPad MIDI session</title>
+</head>
+<body>
+<script>
+(function(){
+	'use strict'
+
+	var access = null
+	// Ports we have been asked to deliver input from, by port id.
+	var listening = Object.create(null)
+	// Per-port send chains: Chromium segfaults flushing sends queued on a still-opening port (blink::MIDIOutput::DidOpen).
+	var chains = Object.create(null)
+
+	// The embedder is the only window we talk to. Our origin is opaque on file://, so the target has to be '*' and the source check below is the guard.
+	function post(message){
+		try { parent.postMessage(message, '*') } catch(e) { /* frame is going away */ }
+	}
+
+	function describe(port){
+		return {
+			id: port.id,
+			name: port.name,
+			type: port.type,
+			state: port.state,
+			connection: port.connection,
+			manufacturer: port.manufacturer,
+			version: port.version
+		}
+	}
+
+	function snapshot(){
+		var ports = []
+		access.inputs.forEach(function(port){ ports.push(describe(port)) })
+		access.outputs.forEach(function(port){ ports.push(describe(port)) })
+		return ports
+	}
+
+	function findPort(id){
+		return access.inputs.get(id) || access.outputs.get(id) || null
+	}
+
+	function queue(id, work){
+		var previous = chains[id] || Promise.resolve()
+		chains[id] = previous.then(work, work).catch(function(err){
+			post({t: 'warn', id: id, message: String(err && err.message || err)})
+		})
+		return chains[id]
+	}
+
+	function openPort(port){
+		if(port.connection === 'open') return Promise.resolve(port)
+		return port.open()
+	}
+
+	function deliver(port){
+		if(port.type !== 'input') return
+		port.onmidimessage = function(event){
+			if(!listening[port.id]) return
+			// event.data is a Uint8Array; structured clone carries it as-is.
+			post({t: 'midimessage', id: port.id, data: event.data})
+		}
+	}
+
+	function onMessage(event){
+		// Only the embedder may drive this frame.
+		if(event.source !== parent) return
+		var message = event.data
+		if(!message || typeof message.t !== 'string') return
+		if(!access) return
+
+		var port = message.id ? findPort(message.id) : null
+
+		switch(message.t){
+			case 'send':
+				if(!port) return post({t: 'warn', id: message.id, message: 'send to a port that is gone'})
+				queue(port.id, function(){
+					return openPort(port).then(function(){
+						// The editor sends a delay from now, since its timestamps mean nothing here.
+						port.send(message.data, message.delay ? performance.now() + message.delay : undefined)
+					})
+				})
+				return
+
+			case 'open':
+				if(!port) return post({t: 'result', rid: message.rid, ok: false, error: 'no such port'})
+				queue(port.id, function(){
+					return openPort(port).then(function(){
+						post({t: 'result', rid: message.rid, ok: true, connection: port.connection})
+					}, function(err){
+						post({t: 'result', rid: message.rid, ok: false, error: String(err && err.message || err)})
+					})
+				})
+				return
+
+			case 'close':
+				if(!port) return post({t: 'result', rid: message.rid, ok: false, error: 'no such port'})
+				queue(port.id, function(){
+					return port.close().then(function(){
+						post({t: 'result', rid: message.rid, ok: true, connection: port.connection})
+					}, function(err){
+						post({t: 'result', rid: message.rid, ok: false, error: String(err && err.message || err)})
+					})
+				})
+				return
+
+			case 'listen':
+				// Mirrors Web MIDI opening a port when input is wanted, and keeps other devices off the channel.
+				listening[message.id] = true
+				if(port) queue(port.id, function(){ return openPort(port) })
+				return
+
+			case 'unlisten':
+				delete listening[message.id]
+				return
+
+			case 'ping':
+				return post({t: 'result', rid: message.rid, ok: true})
+		}
+	}
+
+	window.addEventListener('message', onMessage)
+
+	if(!('requestMIDIAccess' in navigator)){
+		post({t: 'failed', error: 'this browser has no Web MIDI API'})
+		return
+	}
+
+	navigator.requestMIDIAccess({sysex: true}).then(function(midiAccess){
+		access = midiAccess
+
+		access.addEventListener('statechange', function(event){
+			var port = event.port
+			if(port && port.type === 'input') deliver(port)
+			post({t: 'statechange', port: describe(port), ports: snapshot()})
+		})
+
+		access.inputs.forEach(deliver)
+
+		post({t: 'ready', ports: snapshot()})
+	}, function(err){
+		post({t: 'failed', error: String(err && err.message || err)})
+	})
+})()
+</script>
+</body>
+</html>

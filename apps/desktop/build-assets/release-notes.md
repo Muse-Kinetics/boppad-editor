@@ -1,6 +1,14 @@
 ###Release Notes for this version
 
 
+Version 1.3.1
+
+- Windows: fixed firmware updates and reconnection after unplugging and replugging a BopPad
+- User tables: tidied up the window layout
+- User tables: fixed an error when the window was opened while it was already open
+- Windows: removed the Install Windows MIDI Services menu item
+- Web editor: removed out-of-date advice about a Chrome setting that no longer exists
+
 Version 1.3.0
 
 - Fixed the editor going blank after clicking between fields, or when a BopPad is plugged in

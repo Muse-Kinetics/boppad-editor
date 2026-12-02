@@ -2,14 +2,12 @@
 // Copyright (c) 2026 KMI Music, Inc.
 
 const fs = require('fs');
-const isWin = process.platform === 'win32'
 const { app, BrowserWindow, dialog } = require('electron');
 const Store = require('electron-store');
 const { checkForUpdates } = require('./updater');
 
 const manualURL = 'https://files.keithmcmillen.com/products/boppad/documentation/boppad-manual.pdf',
-      supportURL = 'https://support.keithmcmillen.com/hc/en-us/requests/new',
-      windowsMidiServicesURL = 'https://microsoft.github.io/MIDI/get-latest/'
+      supportURL = 'https://support.keithmcmillen.com/hc/en-us/requests/new'
 
 const store = new Store();
 
@@ -86,18 +84,7 @@ const templateMenu = [
           let mainWindow = BrowserWindow.getAllWindows()[0];
           if(mainWindow !== null) mainWindow.webContents.send('firmware-update');
         }
-      },
-      // WMS is Microsoft's own runtime/SDK, not ours to bundle an installer for
-      // — same reasoning as the Qt editors' Help -> "Install Windows MIDI
-      // Services" item (see 00_Editors/status_aug2026.md cross-cutting
-      // findings); a link to Microsoft's own "get latest" page is the feature.
-      ...(isWin ? [
-        {type: 'separator'},
-        {
-          label: 'Install Windows MIDI Services',
-          click () { require('electron').shell.openExternal(windowsMidiServicesURL) }
-        }
-      ] : [])
+      }
     ]
   },
   {

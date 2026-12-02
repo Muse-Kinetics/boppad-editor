@@ -3,14 +3,14 @@
 
 // Canvas multislider for velocity curves: drag across the bars to draw values.
 export default class CurveSlider {
-  constructor(container, { width = 500, height = 200, count = 128, max = 127, fill = "#333", accent = "#00adef" } = {}) {
+  constructor(container, { width = 500, height = 200, count = 128, max = 127, fill = "#2a2a2a", accent = "#00adef" } = {}) {
     this.count = count;
     this.max = max;
     this.fill = fill;
     this.accent = accent;
     this.values = new Array(count).fill(0);
 
-    const ratio = window.devicePixelRatio || 1;
+    const ratio = (this.ratio = window.devicePixelRatio || 1);
     this.canvas = document.createElement("canvas");
     this.canvas.width = width * ratio;
     this.canvas.height = height * ratio;
@@ -19,7 +19,6 @@ export default class CurveSlider {
     this.canvas.style.display = "block";
     this.canvas.style.touchAction = "none";
     this.ctx = this.canvas.getContext("2d");
-    this.ctx.scale(ratio, ratio);
     this.width = width;
     this.height = height;
     container.appendChild(this.canvas);
@@ -58,16 +57,21 @@ export default class CurveSlider {
     this.render();
   }
 
+  // drawn in device pixels with bar edges snapped to whole pixels, so the gaps stay even
   render() {
-    const { ctx, width, height } = this,
-      barWidth = width / this.count;
+    const { ctx } = this,
+      width = this.canvas.width,
+      height = this.canvas.height,
+      gap = Math.round(this.ratio);
 
     ctx.fillStyle = this.fill;
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = this.accent;
     this.values.forEach((v, i) => {
-      const barHeight = (v / this.max) * height;
-      ctx.fillRect(i * barWidth, height - barHeight, Math.max(1, barWidth - 1), barHeight);
+      const left = Math.round((i * width) / this.count),
+        right = Math.round(((i + 1) * width) / this.count),
+        barHeight = Math.round((v / this.max) * height);
+      ctx.fillRect(left, height - barHeight, Math.max(1, right - left - gap), barHeight);
     });
   }
 }

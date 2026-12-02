@@ -136,20 +136,3 @@ button.convert {
 	content: "Only JSON Files are Allowed"
 }
 
-// windows-chrome-flag-warning
-.windows-warning {
-	display: none;
-	position: absolute;
-	top: 105px;
-	left: 0;
-}
-.windows-warning a {
-	color: white;
-	text-decoration: underline;
-	position: absolute;
-	top: 0;
-	right: 0;
-}
-.windows-chrome-flag-warning .windows-warning {
-	display: block;
-}

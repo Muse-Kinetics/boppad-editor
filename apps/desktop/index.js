@@ -5,7 +5,6 @@
 
 // require('./modules/analytics')
 const path = require('path')
-const os = require('os')
 const { app, Menu, BrowserWindow, Tray, nativeImage } = require('electron')
 const { autoUpdater } = require("electron-updater")
 const log = require('electron-log')
@@ -38,15 +37,9 @@ if(process.platform === 'darwin'){
 	// clipping the bottom row (All Quadrant / Unison buttons) and forcing a
 	// scrollbar. Bump height to compensate — width/mac unaffected.
 	windowOptions.height += 45
-	app.commandLine.appendSwitch('--enable-midi-manager-dynamic-instantiation', 'disabled')
-	app.commandLine.appendSwitch('enable-midi-manager-dynamic-instantiation', 'disabled')
-	// use-winrt-midi-api
-	/*
-	if(os.release().indexOf('10') !== -1){
-		app.commandLine.appendSwitch('--use-winrt-midi-api', 'enabled')
-		app.commandLine.appendSwitch('use-winrt-midi-api', 'enabled')
-	}
-	*/
+	// No Windows Chromium MIDI switches on purpose: the dynamic-instantiation flag is gone from
+	// Chromium and wanted the opposite of what midiSession.js needs, and the WinRT backend
+	// (use-winrt-midi-api) delivers no SysEx input, so a firmware update cannot complete on it.
 } else if(process.platform === 'linux'){
 	windowOptions.width = 860
 }

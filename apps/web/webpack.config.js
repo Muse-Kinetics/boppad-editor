@@ -69,6 +69,8 @@ module.exports = {
         { from: path.resolve(__dirname, 'icons/favicon-32x32.png'), to: path.resolve(__dirname, 'build/icons') },
         { from: path.resolve(__dirname, 'icons/apple-touch-icon.png'), to: path.resolve(__dirname, 'build/icons') },
         { from: path.resolve(__dirname, 'icons/manifest.json'), to: path.resolve(__dirname, 'build') },
+        // The MIDI session frame: standalone on purpose, so it is copied, not bundled.
+        { from: path.resolve(__dirname, 'midi-frame.html'), to: path.resolve(__dirname, 'build') },
         { from: path.resolve(__dirname, 'icons/safari-pinned-tab.svg'), to: path.resolve(__dirname, 'build/icons') },
         { from: path.resolve(__dirname, 'src/styles/fonts/Lato-Light.ttf'), to: path.resolve(__dirname, 'build/fonts') },
         { from: path.resolve(__dirname, '../../firmware'), to: path.resolve(__dirname, 'build/firmware') },

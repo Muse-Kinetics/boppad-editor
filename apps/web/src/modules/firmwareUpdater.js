@@ -20,7 +20,7 @@
 //
 
 import promiseEvent from './promiseEvent'
-import { isConnected } from './midi'
+import { isConnected, recoverPorts } from './midi'
 import webmidi from './webmidi'
 import {
   sendChunkedFirmware,
@@ -64,6 +64,16 @@ function loadLocal(url, { json = false } = {}) {
 	})
 }
 
+// Never send on a port whose open() has not resolved: Chromium segfaults in MIDIOutput::DidOpen.
+function openPort(port, label) {
+	if(!port || typeof port.open !== 'function') return Promise.resolve(port)
+	if(port.connection === 'open') return Promise.resolve(port)
+	return port.open().then(() => port, err => {
+		console.warn(`>> firmware: ${label || 'port'}.open() failed`, err)
+		return port
+	})
+}
+
 export default function updater(midi) {
 	MIDI = webmidi(midi)
 
@@ -90,20 +100,33 @@ export default function updater(midi) {
 			console.log(`BopPad is ${alreadyInBootloader() ? 'in bootloader mode' : 'not connected'}`)
 
 			if(!alreadyInBootloader()){
-				// if not connected and not in bootloader mode, return
+				// Half connected after a hot-plug: this document has the device's input and not its output, so
+				// isConnected() is false with the hardware sitting right there. Get the ports, then update.
+				const stranded = [deviceName, deviceName + ' Bootloader'].find(halfConnected)
+				if(stranded){
+					// If this reloads instead, it never resolves and the update resumes in the new document.
+					reacquirePorts(STAGE_START, stranded).then(ok => { if(ok) globalThis.FWU(deviceName) })
+					return
+				}
+				// genuinely nothing attached: nothing to update
 				firmwareState.updating = false
 				return
 			}
 			bootloaderMode = true
 		}
 
+		// Overlay up before the first byte: entering the bootloader can cost a reconnect.
+		showFirmwareDialog()
+		setDialogLabel('Preparing firmware transfer…')
+
 		// LOCAL-FIRST: always load the bundled manifest + firmware.
 		loadLocal(FIRMWARE_MANIFEST, { json: true })
 			.then( data => device.data = data )
 			// read the running firmware version (skip if already in bootloader)
-			.then( () => {
+			.then( async () => {
 				if(!alreadyInBootloader()){
 					console.log('>> -> send: requestID')
+					await Promise.all([openPort(output, 'device output'), openPort(input, 'device input')])
 					output.send(device.data.firmware.requestID)
 					return promiseEvent(input, 'midimessage')
 				}
@@ -137,16 +160,24 @@ export default function updater(midi) {
 				return device.sysex
 			})
 			// enter the bootloader (skip if already there)
-			.then( sysex => {
+			.then( async sysex => {
 				if(!alreadyInBootloader()){
 					console.log('>> -> send: enter bootloader')
+					await openPort(output, 'device output')
 					output.send(sysex.bootloader)
-					return pollPort(deviceName + ' Bootloader', 'output', true)
+
+					// Comes back as "<device> Bootloader". Wait on the input: it is the half that always enumerates.
+					await pollPort(deviceName + ' Bootloader', 'input', true, 20000)
+
+					// On Windows the matching output often never joins this document's list; see reacquirePorts.
+					if(!await waitForOutput(deviceName + ' Bootloader')){
+						return reacquirePorts(STAGE_SEND_FIRMWARE, deviceName + ' Bootloader')
+					}
 				}
 				return true
 			})
 			// send the firmware image, chunked, to the bootloader
-			.then( () => {
+			.then( async () => {
 				bootloaderState = true
 				updateStatus(bootloaderState)
 
@@ -160,12 +191,15 @@ export default function updater(midi) {
 				// listened on with a persistent onmidimessage — a just-appeared Web
 				// MIDI input often won't deliver until opened. Degrade to paced-only
 				// chunking if there's no bootloader input port at all.
+				// Both opens are AWAITED: firing 500+ chunks at a still-opening output crashes the renderer.
+				if(!bootOutput) throw new Error('bootloader output port never appeared')
+				await Promise.all([
+					openPort(bootOutput, 'bootloader output'),
+					openPort(bootInput, 'bootloader input')
+				])
+
 				let identityHandshake = null
 				if(bootInput && bootOutput) {
-					// Explicitly open both freshly-appeared bootloader ports.
-					try { if(bootOutput.open) bootOutput.open() } catch(e) { console.warn('>> firmware: bootOutput.open failed', e) }
-					try { if(bootInput.open) bootInput.open() } catch(e) { console.warn('>> firmware: bootInput.open failed', e) }
-
 					let pendingResolve = null
 					// Persistent property-style handler (no per-wait attach/detach race).
 					bootInput.onmidimessage = e => {
@@ -193,26 +227,29 @@ export default function updater(midi) {
 				}
 
 				console.log('>> -> send: firmware (chunked)', identityHandshake ? 'with handshake' : 'paced-only')
-				return sendChunkedFirmware({
+				await sendChunkedFirmware({
 					packets: device.firmwarePackets,
 					send: packet => bootOutput.send(packet),
 					identityHandshake,
 					onProgress: updateProgress,
 					validate: false, // already validated pre-flight
 					options: { chunkAckTimeoutMs: 5000 } // match K-Board's proven timeout
-				}).then(() => Promise.all([
-					// Wait for BOTH ports — input and output re-enumerate independently
-					// after the reboot, and on some platforms output lags input by a
-					// beat. Verifying on input alone raced getOutput() into undefined.
-					pollPort(deviceName, 'input', true),
-					pollPort(deviceName, 'output', true)
-				]))
+				})
+
+				// The reboot out of the bootloader is another re-enumeration, so wait on the input, then the output.
+				await pollPort(deviceName, 'input', true, 30000)
+				if(!await waitForOutput(deviceName)){
+					return reacquirePorts(STAGE_VERIFY, deviceName)
+				}
+				return true
 			})
 			// verify the device rebooted out of the bootloader
-			.then( () => {
+			.then( async () => {
 				console.log('>> * device: requestID (verify)')
-				MIDI.getOutput(deviceName).send(device.data.firmware.requestID)
-				return promiseEvent(MIDI.getInput(deviceName), 'midimessage')
+				const vOut = MIDI.getOutput(deviceName), vIn = MIDI.getInput(deviceName)
+				await Promise.all([openPort(vOut, 'device output'), openPort(vIn, 'device input')])
+				vOut.send(device.data.firmware.requestID)
+				return promiseEvent(vIn, 'midimessage')
 			})
 			.then( message => {
 				const modeByte = device.data.firmware.bootloader.modeByte
@@ -295,6 +332,12 @@ function showFirmwareDialog(){
 	document.body.appendChild(fwDialogEl)
 }
 
+function setDialogLabel(text){
+	showFirmwareDialog()
+	const label = fwDialogEl.querySelector('.firmware-update-progress-label')
+	if(label) label.textContent = text
+}
+
 // Reflect chunked-send progress in the overlay dialog.
 function updateProgress(progress){
 	showFirmwareDialog()
@@ -358,18 +401,156 @@ function updateVersionDisplay(log = false){
 	if(log) console.log(`>> versions updated: firmwareVersion ${firmwareVersion}, editorVersion: ${editorVersion}`)
 }
 
-function pollPort(device, type, doesExist = true){
+function pollPort(device, type, doesExist = true, timeoutMs = 0){
 	console.log('>> searching for', device, type, 'stopping when', (doesExist) ? 'connected': 'disconnected')
 	return new Promise((accept, reject) => {
+		const started = Date.now()
 		let exists = false, poll = window.setInterval(() => {
 			exists = (type === 'input') ? !!MIDI.getInput(device, false) : !!MIDI.getOutput(device, false)
 
 			if(doesExist === exists) {
 				clearInterval(poll);
-				accept(true)
+				return accept(true)
+			}
+			// Never poll forever: a port that is never coming has to surface as a failed update.
+			if(timeoutMs > 0 && Date.now() - started > timeoutMs){
+				clearInterval(poll)
+				reject(new Error(`${device} ${type} did not ${doesExist ? 'appear' : 'disappear'} within ${timeoutMs}ms`))
 			}
 		}, 250)
 	})
 }
 
-export { firmwareState, updateVersionDisplay }
+// Short, non-fatal wait for an output port: a missing output is a condition we recover from.
+function waitForOutput(device, graceMs = 4000){
+	return pollPort(device, 'output', true, graceMs).then(() => true, () => false)
+}
+
+// A re-enumeration can leave this document without the output port it needs (midi.js says why), so
+// stages park, reacquire, and resume.
+const STAGE_KEY = '_boppadfwstage_'
+const STAGE_START = 'start'
+const STAGE_SEND_FIRMWARE = 'send-firmware'
+const STAGE_VERIFY = 'verify'
+
+// True when this document has a device's MIDI input but not its output: present and unreachable.
+function halfConnected(device){
+	return !!MIDI.getInput(device, false) && !MIDI.getOutput(device, false)
+}
+
+// Take a new MIDI session, which comes with a freshly enumerated port list; midi.js says why.
+// Safe mid-update: the ports in this chain are proxies, and later stages re-read MIDI.getOutput.
+async function reacquirePorts(stage, device){
+	console.warn(`>> firmware: ${device} output never enumerated in this document`)
+	setDialogLabel('Reconnecting to BopPad…')
+
+	const state = await recoverPorts()
+	if(state && MIDI.getOutput(device, false)){
+		console.log(`>> firmware: ${device} output reacquired (connected=${state})`)
+		return true
+	}
+
+	// Last resort: drop the document, which rebuilds the port list too, and resume on the other side.
+	console.warn('>> firmware: a new MIDI session did not bring the port back, reloading')
+	try {
+		sessionStorage.setItem(STAGE_KEY, stage)
+	} catch(e) {
+		// No sessionStorage means no resume, so fail loudly rather than reload into a forgetful editor.
+		throw new Error(`cannot resume the update after reconnect: ${e.message}`)
+	}
+	window.location.reload()
+	// The document is going away; this chain must not continue.
+	return new Promise(() => {})
+}
+
+// Called once per load, after midi.js knows what is connected.
+function resumeFirmwareUpdate(deviceName){
+	let stage = null
+	try { stage = sessionStorage.getItem(STAGE_KEY) } catch(e) { return false }
+	if(!stage) return false
+	try { sessionStorage.removeItem(STAGE_KEY) } catch(e) { /* best effort */ }
+
+	const connected = document.body.dataset.connected
+
+	// Parked before anything was sent, so just start the update in this document, which has both ports.
+	if(stage === STAGE_START){
+		if(connected !== 'true' && connected !== 'bootloader'){
+			const why = 'BopPad did not reconnect, so the firmware update could not start. Unplug it, plug it back in, and try again.'
+			console.warn('>> firmware:', why)
+			firmwareState.updating = false
+			firmwareDialogError(why)
+			$(document).trigger('firmwareupdatefailed', [why])
+			return false
+		}
+		console.log('>> firmware: resuming after reconnect: starting the update')
+		firmwareState.updating = true
+		showFirmwareDialog()
+		setDialogLabel('Reconnected. Starting firmware update…')
+		globalThis.FWU(deviceName)
+		return true
+	}
+
+	if(stage === STAGE_SEND_FIRMWARE){
+		if(connected !== 'bootloader'){
+			// Say so: a silent return looks exactly like an ordinary launch, and the device wants an image.
+			const why = `BopPad did not come back in bootloader mode (${connected}), so the update could not continue.`
+			console.warn('>> firmware:', why)
+			firmwareState.updating = false
+			firmwareDialogError(why)
+			$(document).trigger('firmwareupdatefailed', [why])
+			return false
+		}
+		console.log('>> firmware: resuming after reconnect: sending the image to the bootloader')
+		firmwareState.updating = true
+		showFirmwareDialog()
+		setDialogLabel('Reconnected. Sending firmware…')
+		globalThis.FWU(deviceName)
+		return true
+	}
+
+	if(stage === STAGE_VERIFY){
+		console.log('>> firmware: resuming after reconnect: verifying')
+		verifyAfterReacquire(deviceName)
+		return true
+	}
+
+	return false
+}
+
+// The tail of the update, run in the document that finally has the output port.
+function verifyAfterReacquire(deviceName){
+	showFirmwareDialog()
+	setDialogLabel('Verifying…')
+
+	const out = MIDI.getOutput(deviceName), inp = MIDI.getInput(deviceName)
+	if(!out || !inp){
+		firmwareState.updating = false
+		firmwareDialogError('BopPad did not reconnect after the update.')
+		$(document).trigger('firmwareupdatefailed', ['BopPad did not reconnect after the update.'])
+		return
+	}
+
+	loadLocal(FIRMWARE_MANIFEST, { json: true })
+		.then( async data => {
+			await Promise.all([openPort(out, 'device output'), openPort(inp, 'device input')])
+			console.log('>> * device: requestID (verify)')
+			out.send(data.firmware.requestID)
+			const message = await promiseEvent(inp, 'midimessage')
+			if(!message || !message.data) throw new Error('no identity reply from BopPad after the update')
+			if(message.data[data.firmware.bootloader.modeByte]) throw new Error('BopPad is still in bootloader mode')
+
+			firmwareState.updating = false
+			updateStatus(false)
+			firmwareDialogComplete()
+			console.log('>> !! update complete !!')
+			$(document).trigger('firmwareupdatecomplete', [globalThis.BOPPAD_EDITOR_VERSION, globalThis.BOPPAD_EDITOR_VERSION, true])
+		})
+		.catch( err => {
+			firmwareState.updating = false
+			console.error('>> firmware verify failed:', err)
+			firmwareDialogError(err && err.message)
+			$(document).trigger('firmwareupdatefailed', [err && err.message])
+		})
+}
+
+export { firmwareState, updateVersionDisplay, resumeFirmwareUpdate }

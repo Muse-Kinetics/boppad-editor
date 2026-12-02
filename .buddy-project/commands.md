@@ -10,6 +10,7 @@ menu, prefixed `BopPad:` so they're findable in a larger multi-root workspace.
 `.vscode/launch.json` adds one F5-debuggable config for the Electron main process
 (`BopPad: Debug Desktop (Electron Main)`).
 
+- On macOS every task runs in a non-login zsh with Node 24 (`~/.nvm/versions/node/v24.15.0/bin`) first on PATH, set once in the top-level `osx` block. A login shell runs `/etc/zprofile`, which puts `/usr/local/bin` (Node 14, npm 6) back in front, and npm 6 doesn't understand `--workspace` ("missing script: start"). If Node 24 gets upgraded, update that path.
 - Windows-installer and macOS-installer tasks are all present regardless of which
   OS you're on (this repo is worked on from both Windows and Mac via Dropbox) —
   only run the ones matching your current machine.

@@ -16,6 +16,7 @@ let numberOfSliders = 128,
   importInput = document.querySelector("#curveImport");
 
 const velocitycurves = new CurveSlider(document.querySelector("#velocitycurves"), {
+  width: 480,
   count: numberOfSliders,
 });
 velocitycurves.setAllSliders(curveTables.linear);

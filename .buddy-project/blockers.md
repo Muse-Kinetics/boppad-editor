@@ -4,7 +4,7 @@
 ## Active Blockers
 
 - **Mac notarization (2026-11-25).** Apple returns HTTP 403, "A required agreement is missing or has expired." The team account holder has to accept the updated agreement at developer.apple.com before `package-mac-dist` or `notarize-dmg` can finish. Signing works; only notarization is blocked.
-- **Firmware update hardware re-test before releasing 1.3.0.** The enter-bootloader command now goes through the send-when-open `BopPad` output (see decisions.md). Not a code blocker, a validation gate.
+- **If even a new MIDI session comes up without the device's output port, the editor still falls back to reloading itself.** That path is proven and costs unsaved work, and it has not been seen since the frame went in: it is a backstop for a case nobody has reproduced. Worth deleting if it stays unused, worth keeping while the frame approach is new.
 - 1.2.0 Mac installs have no updater config, so those users have to download 1.3.0 by hand. No release we ship can fix that for them.
 
 ## Resolved (2026-08-05) — Dropbox sync gap between Mac and Windows squash commits

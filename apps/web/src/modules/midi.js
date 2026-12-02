@@ -13,8 +13,9 @@ import makePreset from "./presetFromSysex";
 import { getMidiPorts } from "./utilitiesMIDI";
 import messages from './messages'
 import { messageTypes } from './modline'
-import updater, { firmwareState } from './firmwareUpdater'
+import updater, { firmwareState, resumeFirmwareUpdate } from './firmwareUpdater'
 import webmidi from './webmidi'
+import { createMidiSession, recreateMidiSession } from './midiSession'
 import { buildLoadCheck, importRebuild } from './presetHandler'
 import { activateQuadrant } from './quadrant'
 import { clearSetUpdate } from './keyboard'
@@ -36,7 +37,8 @@ if('requestMIDIAccess' in navigator){
 		navigator.permissions.query({name:'midi'}).then(permission => console.log('permission', permission.state))
 	*/
 	try {
-		navigator.requestMIDIAccess({sysex: true}).then(success, failure);
+		// The session lives in a child frame so it can be replaced without reloading; see midiSession.js.
+		createMidiSession().then(success, failure);
 	} catch(err) {
 		throw 'Something went wrong while connecting to BopPad, please refresh ' + err;
 	}
@@ -47,33 +49,20 @@ if('requestMIDIAccess' in navigator){
 }
 
 function success(midiAccess){
-	midi = midiAccess;
-
-	// setup web midi
-	MIDI = webmidi(midi, globalThis.BOPPAD_BETA)
-	const getOutput = MIDI.getOutput
-	MIDI.getOutput = (device, report) => {
-		const port = getOutput(device, report)
-		return device === deviceName ? sendWhenOpen(port) : port
-	}
-	window.midi = midi
-	// setup statechange handler
-	midi.addEventListener('statechange', deviceSetup)
-
-	// setup firmware updater
-	FWU = updater(midi)
-
-	// set to global for usage in Electron
-	globalThis.FWU = FWU
+	setupMidiAccess(midiAccess)
 
 	setTimeout(() => {
 		checkConnection().then(status => {
 			if(status.every(item => !!item)){
 				document.body.dataset.connected = true
+				// Properly connected, so a hot-plug recovery that got us here is finished.
+				clearRecoveryMark()
 
 				$(document).trigger('webmidiready')
 				console.log(`>> webmidi: ready, ports: ${status.join(',')}`);
 				if(firstConnection) setPortHandlers(deviceName)
+				// A firmware update that reloaded to reacquire its ports picks up here.
+				resumeFirmwareUpdate(deviceName)
 			} else {
 				checkConnection('BopPad Bootloader').then(status => {
 					if(status.every(item => !!item)){
@@ -82,10 +71,13 @@ function success(midiAccess){
 						document.querySelector('.status-bar').classList.add('bootloader')
 						bootloaderMode = true
 						firstConnection = false
+						resumeFirmwareUpdate(deviceName)
 					} else {
 						document.body.dataset.connected = false
 						console.warn('please connect a BopPad')
 						firstConnection = false
+						// Answer a parked firmware stage here too, or it fires on some later, unrelated reconnect.
+						resumeFirmwareUpdate(deviceName)
 
 						$(document).trigger('webmidiready')
 						console.log(`>> webmidi: ready, ports: ${status.join(',')}`);
@@ -103,6 +95,28 @@ function success(midiAccess){
 	setupListeners()
 }
 
+// Wire up a MIDIAccess: the first one and every one taken afterwards, in exactly one place.
+function setupMidiAccess(midiAccess){
+	midi = midiAccess
+
+	// setup web midi
+	MIDI = webmidi(midi, globalThis.BOPPAD_BETA)
+	const getOutput = MIDI.getOutput
+	MIDI.getOutput = (device, report) => {
+		const port = getOutput(device, report)
+		return device === deviceName ? sendWhenOpen(port) : port
+	}
+	window.midi = midi
+	// setup statechange handler
+	midi.addEventListener('statechange', deviceSetup)
+
+	// setup firmware updater
+	FWU = updater(midi)
+
+	// set to global for usage in Electron
+	globalThis.FWU = FWU
+}
+
 // Electron 28's Chromium can segfault flushing sends queued on a still-opening output (MIDIOutput::DidOpen).
 function sendWhenOpen(port){
 	if(!port || port.sendWhenOpen) return port
@@ -115,11 +129,145 @@ function sendWhenOpen(port){
 	return port
 }
 
+//
+// Recovering from a device that re-enumerates on USB
+//
+// Chromium's Windows MIDI backend enumerates devices when its MIDI manager is
+// built, and after that only when Windows reports a device change. It looks
+// exactly once per event and never retries: see the TODO in Chromium's
+// media/midi/midi_manager_win.cc, "This method may run before internal MIDI
+// device lists that Windows manages were updated... we may want to retry device
+// check later". A device re-enumerating on USB, which is all a hot-plug is,
+// registers its input endpoint and its output endpoint a moment apart, so that
+// single look can catch the input and miss the output. The editor is then left
+// able to see the BopPad and unable to send to it, which is why an unplug and
+// replug left it dead until it was restarted.
+//
+// The list stays wrong for as long as that MIDI manager lives, and the manager
+// outlives any one client. Windows has both ports the whole time (rtmidi's
+// midiprobe lists them, and a newly launched editor sees them), every new MIDI
+// client in the process is handed the same cached list, and asking for MIDI
+// access again returns it unchanged. Only a newly built manager enumerates
+// correctly, and it is built once the previous one's last client has gone.
+//
+// So the editor does not hold the MIDI session itself: it lives in a child frame
+// (see midiSession.js), which the editor can replace to get a correct port list
+// while keeping its own document, and everything unsaved in it, intact.
+// Reloading the renderer gets a correct list too, and costs the user that work,
+// so it is kept as a last resort only.
+//
+const HOTPLUG_GRACE_MS = 2500
+const RECOVERY_KEY = '_boppadhotplug_'
+let hotplugTimer = null, recovering = false
+
+// Take a new MIDI session and resync connection state. Returns the new data-connected value.
+async function recoverPorts(){
+	if(recovering) return false
+	recovering = true
+	try {
+		let access
+		try {
+			access = await recreateMidiSession()
+		} catch(err) {
+			console.error('>> midi: could not take a new MIDI session', err)
+			return false
+		}
+		setupMidiAccess(access)
+		restoreThruPorts()
+		return await refreshConnectionState()
+	} finally {
+		recovering = false
+	}
+}
+
+// The thru ports belong to the old session, so rebuild the list and restore the chosen port by name.
+function restoreThruPorts(){
+	const chosen = (globalThis.boppadthru && globalThis.boppadthru !== 'none')
+		? globalThis.boppadthru.name
+		: null
+
+	globalThis.midithruports = getMidiPorts(midi, () => console.log('getMIDIPorts callback'))
+	if(!chosen) return
+
+	const restored = globalThis.midithruports.find(port => port.value === chosen)
+	globalThis.boppadthru = window.boppadthru = restored ? restored.port : 'none'
+	if(!restored) console.warn(`>> midi: MIDI thru port "${chosen}" did not come back`)
+}
+
+async function refreshConnectionState(){
+	let status = await checkConnection()
+	if(status.every(item => !!item)){
+		document.body.dataset.connected = true
+		document.querySelector('.status-bar').classList.remove('bootloader')
+		deviceConnected()
+		updateConnectionUI(true)
+		attachDevicePortHandlers()
+		return 'true'
+	}
+	status = await checkConnection(deviceName + ' Bootloader')
+	if(status.every(item => !!item)){
+		document.body.dataset.connected = 'bootloader'
+		document.querySelector('.status-bar').classList.add('bootloader')
+		return 'bootloader'
+	}
+	document.body.dataset.connected = false
+	updateConnectionUI(false)
+	return 'false'
+}
+
+// A reconnecting device whose output never arrived. Give it a moment, then rebuild the port list.
+function scheduleHotplugRecovery(){
+	if(hotplugTimer || recovering || firmwareState.updating) return
+	hotplugTimer = window.setTimeout(async () => {
+		hotplugTimer = null
+		// The firmware updater handles its own re-enumerations while it runs.
+		if(firmwareState.updating || !MIDI) return
+		// Nothing to recover unless the device is here and half connected.
+		if(!MIDI.getInput(deviceName, false) || MIDI.getOutput(deviceName, false)) return
+
+		console.warn(`>> midi: ${deviceName} reconnected without its output port, taking a new MIDI session`)
+		const state = await recoverPorts()
+
+		if(state === 'true'){
+			console.log('>> midi: reconnected')
+			$(document).trigger('requestdevicepresets')
+			$(document).one('devicepresetsready', () => $(document).trigger('requestid'))
+			return
+		}
+		if(state === 'bootloader'){
+			console.warn('BopPad is in Bootloader Mode, please update firmware')
+			return
+		}
+
+		// Last resort: dropping the document rebuilds the port list too, but costs whatever is unsaved.
+		if(recoveredRecently()){
+			console.error(`>> midi: ${deviceName} is still missing its output port; unplug it and plug it back in`)
+			return
+		}
+		console.warn('>> midi: a new MIDI session did not bring the output port back, reloading')
+		try { sessionStorage.setItem(RECOVERY_KEY, String(Date.now())) } catch(e) { /* best effort */ }
+		window.location.reload()
+	}, HOTPLUG_GRACE_MS)
+}
+
+function recoveredRecently(graceMs = 30000){
+	let at = null
+	try { at = sessionStorage.getItem(RECOVERY_KEY) } catch(e) { return false }
+	return !!at && (Date.now() - Number(at)) < graceMs
+}
+
+// Cleared once properly connected again, so the next reconnect is free to recover in its turn.
+function clearRecoveryMark(){
+	try { sessionStorage.removeItem(RECOVERY_KEY) } catch(e) { /* best effort */ }
+}
+
 function deviceSetup(e){
 	if(e.port.name !== deviceName) return
 	setPortHandlers(e)
 	// get all available device ports
 	globalThis.midithruports = getMidiPorts(midi, () => console.log('getMIDIPorts callback'));
+	// On Windows a reconnecting device's output often never joins this list; see scheduleHotplugRecovery.
+	if(e.port.state === 'connected') scheduleHotplugRecovery()
 }
 
 function setupListeners(){
@@ -135,9 +283,7 @@ function setupListeners(){
 function setPortHandlers(e){
 	if(typeof e === 'string'){
 		// firstConnection
-		MIDI.getInput(deviceName).addEventListener('midimessage', onMIDIMessage)
-		MIDI.getInput(deviceName).addEventListener('statechange', portStatus)
-		MIDI.getOutput(deviceName).addEventListener('statechange', portStatus)
+		attachDevicePortHandlers()
 
 		$(document).trigger('requestdevicepresets')
 	} else { // reconnections
@@ -192,6 +338,26 @@ function setPortHandlers(e){
 	}
 }
 
+// Listen on whichever device ports are current: a reconnecting device arrives as new port objects.
+function attachDevicePortHandlers(){
+	const input = MIDI.getInput(deviceName, false),
+			output = MIDI.getOutput(deviceName, false)
+
+	if(!input || !output) return false
+
+	input.addEventListener('midimessage', onMIDIMessage)
+	input.addEventListener('statechange', portStatus)
+	output.addEventListener('statechange', portStatus)
+	return true
+}
+
+// enable / disable UI based off device connection
+function updateConnectionUI(connectionStatus){
+	$('.prefs button[data-action="firmware"').attr('disabled', !connectionStatus)
+	$('.prefs select[name="midithru"]').attr('disabled', !connectionStatus)
+	$('#sendpreset').attr('disabled', !connectionStatus)
+}
+
 function portStatus(e){ // this gets called on disconnect and reconnect
 	let p = e.port, s = p.state, type = p.type, connection = p.connection;
 	// console.log('type', type, 'connection', connection)
@@ -204,11 +370,11 @@ function portStatus(e){ // this gets called on disconnect and reconnect
 	checkConnection().then(status => {
 		const connectionStatus = status.every( item => !!item)
 		document.body.dataset.connected = connectionStatus
-		
-		// enable / disable UI based off device connection
-		$('.prefs button[data-action="firmware"').attr('disabled', !connectionStatus)
-		$('.prefs select[name="midithru"]').attr('disabled', !connectionStatus)
-		$('#sendpreset').attr('disabled', !connectionStatus)
+
+		updateConnectionUI(connectionStatus)
+
+		// A reconnect that only brought back the input leaves the editor unable to send; see scheduleHotplugRecovery.
+		if(!connectionStatus && s === 'connected') scheduleHotplugRecovery()
 	})
 }
 
@@ -429,4 +595,4 @@ function updateFirmware(){
 	FWU(deviceName)
 }
 
-export { sendSysex, setSolo, resetSolo, requestDevicePresets, rebuildPresets, devicePresets, checkConnection, isConnected, updateFirmware }
+export { sendSysex, setSolo, resetSolo, requestDevicePresets, rebuildPresets, devicePresets, checkConnection, isConnected, updateFirmware, recoverPorts }

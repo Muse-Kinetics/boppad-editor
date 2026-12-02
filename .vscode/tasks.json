@@ -1,5 +1,11 @@
 {
   "version": "2.0.0",
+  "osx": {
+    "options": {
+      "shell": { "executable": "/bin/zsh", "args": ["-c"] },
+      "env": { "PATH": "${env:HOME}/.nvm/versions/node/v24.15.0/bin:${env:PATH}" }
+    }
+  },
   "tasks": [
     {
       "label": "BopPad: Install Dependencies",
