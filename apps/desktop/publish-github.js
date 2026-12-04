@@ -23,7 +23,9 @@ require("dotenv").config({ path: path.resolve(__dirname, "..", "..", ".env"), qu
 
 const fs = require("fs");
 const { execFileSync } = require("child_process");
+const yaml = require("js-yaml");
 const packageJson = require("./package.json");
+const { macDmg, winInstaller } = require("./artifact-names");
 
 const argv = process.argv.slice(2);
 const flags = new Set(argv);
@@ -67,18 +69,11 @@ function resolveRepo() {
     return `${github.owner}/${github.repo}`;
 }
 
-const macArtifacts = [
-    `${productName}-${version}-universal.dmg`,
-    `${productName}-${version}-universal.dmg.blockmap`,
-    "latest-mac.yml",
-];
-const winArtifacts = [
-    `${productName} Setup ${version}.exe`,
-    `${productName} Setup ${version}.exe.blockmap`,
-    "latest.yml",
-];
+// Names come from the same artifactName templates electron-builder builds with.
+const installerName = platform === "mac" ? macDmg() : winInstaller();
+const channelName = platform === "mac" ? "latest-mac.yml" : "latest.yml";
 
-const artifactNames = platform === "mac" ? macArtifacts : winArtifacts;
+const artifactNames = [installerName, `${installerName}.blockmap`, channelName];
 const artifactPaths = artifactNames.map((name) => path.join(releaseDir, name));
 const missing = artifactPaths.filter((p) => !fs.existsSync(p));
 
@@ -88,6 +83,39 @@ if (missing.length > 0) {
     );
     process.exit(1);
 }
+
+// The updater asks for the exact url the channel file names, so a mismatch is a
+// silent 404 for every user. v1.2.0 shipped that way on Windows.
+function verifyChannel() {
+    const channel = yaml.load(fs.readFileSync(path.join(releaseDir, channelName), "utf8"));
+    const files = Array.isArray(channel.files) ? channel.files.filter(Boolean) : [];
+    const declared = [channel.path, ...files.map((file) => file.url)].filter(Boolean);
+    const problems = [];
+
+    if (channel.version !== version) {
+        problems.push(`${channelName} is for version ${channel.version}, not ${version}`);
+    }
+    if (declared.length === 0) {
+        problems.push(`${channelName} names no installer to download`);
+    }
+    for (const name of new Set(declared.filter((name) => name !== installerName))) {
+        problems.push(`${channelName} points at "${name}" but the asset uploaded is "${installerName}"`);
+    }
+
+    const actualSize = fs.statSync(path.join(releaseDir, installerName)).size;
+    const declaredSize = files.find((file) => file.url === installerName)?.size;
+    if (declaredSize !== undefined && declaredSize !== actualSize) {
+        problems.push(`${channelName} records size ${declaredSize} but ${installerName} is ${actualSize} bytes`);
+    }
+
+    if (problems.length > 0) {
+        console.error(`Update channel does not match the artifacts:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+        process.exit(1);
+    }
+    console.log(`>> ${channelName} agrees with ${installerName} (${actualSize} bytes)`);
+}
+
+verifyChannel();
 
 function gh(args, options = {}) {
     console.log(`>> gh ${args.join(" ")}`);

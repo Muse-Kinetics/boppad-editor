@@ -3,7 +3,7 @@
 
 BopPad Editor Monorepo is the consolidated JavaScript workspace for the BopPad editor stack. It brings the BopPad editor to the same modernized architecture as the K-Board editor: one npm-workspaces monorepo containing the browser editor, the Electron desktop editor, and a shared headless device/firmware package, on a current Electron/Node/toolchain, with chunked local-first firmware updates, MPL-2.0 licensing, and GitHub-Releases publishing.
 
-This was a **migration**, now shipped: **v1.2.0 is the first public release**, hardware-validated on both macOS and Windows, published to `Muse-Kinetics/boppad-editor` on GitHub (desktop installers for both platforms + web editor deployed to production), as of 2026-08-05/06. It replaced two separate legacy Bitbucket repos (`00_Editors/BopPad/Browser` and `00_Editors/BopPad/Desktop`) that had drifted apart (the desktop shell embedded a hand-copied `bundle.js`, and firmware versions diverged: Browser 3.0.2 / Desktop 3.0.1). The reference architecture was the completed `../../K-Board/k-board-editor-monorepo` and its squashed public repo `Muse-Kinetics/k-board-editor`. The project is now in ongoing maintenance, not active migration — see `current-task.md` for what's left (macOS rebuild on the Mac machine) and `decisions.md`/`blockers.md` for how v1.2.0 got shipped.
+This was a **migration**, now shipped. **v1.2.0 was the first public release**, hardware-validated on both macOS and Windows, published to `Muse-Kinetics/boppad-editor` on GitHub (desktop installers for both platforms + web editor deployed to production), as of 2026-08-05/06. It replaced two separate legacy Bitbucket repos (`00_Editors/BopPad/Browser` and `00_Editors/BopPad/Desktop`) that had drifted apart (the desktop shell embedded a hand-copied `bundle.js`, and firmware versions diverged: Browser 3.0.2 / Desktop 3.0.1). The reference architecture was the completed `../../K-Board/k-board-editor-monorepo` and its squashed public repo `Muse-Kinetics/k-board-editor`. **The current release is v1.3.1** (2026-12-03), which fixed the renderer crash, Windows hot-plug and firmware updates, Mac clicks and Check for Updates, and added the user curve library. The project is in ongoing maintenance, not active migration. See `current-task.md` for the live state and `decisions.md`/`blockers.md` for how each release got shipped.
 
 Durable project state must live in this repository (`.buddy-project/` + `README.md`) so any human or agent can resume work without depending on chat history.
 
@@ -12,7 +12,7 @@ Durable project state must live in this repository (`.buddy-project/` + `README.
 - Maintain a working BopPad editor on both web and desktop from one install/build surface (kills the old `bundle.js` copy + drift).
 - Make firmware updates reliable and offline-capable: local-first bundled firmware, split into SysEx packets and sent chunked with a between-chunk identity handshake (mirroring the hardware-validated `mk_firmware_tester` protocol).
 - Modernize the toolchain (Electron 13 → 28, Node 24, drop Bower/vendored `lib/`, replace deprecated webpack plugins) **without** rewriting the app — keep the jQuery UI.
-- Relicense to MPL-2.0 and prepare a clean, history-free, `.env`-free squash into private `Muse-Kinetics/boppad-editor`.
+- Relicense to MPL-2.0 and keep a clean, `.env`-free history in `Muse-Kinetics/boppad-editor`, which is a public repo.
 - Preserve enough operational context in `.buddy-project/` that a replacement agent can resume cleanly.
 
 ## Constraints

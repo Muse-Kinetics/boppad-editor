@@ -15,9 +15,9 @@ menu, prefixed `BopPad:` so they're findable in a larger multi-root workspace.
   OS you're on (this repo is worked on from both Windows and Mac via Dropbox) —
   only run the ones matching your current machine.
 - The two web-deploy tasks and the build-and-deploy task load the
-  root `.env` via `dotenv-cli` (`npx dotenv -e .env -- ...`) since
-  `apps/web/scripts/deploy-build.js` doesn't self-load `.env` the way the desktop
-  release scripts do — see decisions.md. Verified working end-to-end (dry-run).
+  root `.env` via `dotenv-cli` (`npx dotenv -e .env -- ...`). That wrapper is no
+  longer required: as of 2026-12-03 `deploy-build.js` loads the root `.env` itself,
+  the same way the desktop release scripts do (see blockers.md). Harmless to keep.
 - The Windows unsigned-installer task sets `KB_SKIP_WINDOWS_SIGN=1` directly via
   the task's own `options.env`, not a wrapper script — `signWindows.js` already
   honors that var. No separate `package-win-unsigned` npm script was added.
@@ -38,7 +38,7 @@ menu, prefixed `BopPad:` so they're findable in a larger multi-root workspace.
   - put it on PATH directly: `export PATH="$HOME/.nvm/versions/node/v24.15.0/bin:$PATH"`
 - **Pause Dropbox before installing/building** if `node_modules` looks dehydrated (missing-module / missing-`7za` errors). Then `rm -rf node_modules && npm install` while paused. See blockers.md.
 - **`electron-builder` must stay `^23.0.3`** (24.x breaks the mac build). See decisions.md.
-- Repository: `git@github.com:Muse-Kinetics/boppad-editor.git` — **live**, `main` tagged `v1.2.0` at `e5ab1d6` with a public GitHub Release (mac + Windows assets); 1.3.0 work sits on top of it. Every future commit/push/force-push/tag move still needs the owner's explicit approval (see guidelines.md) — **and in this environment, Claude Code's auto-mode classifier blocks those git operations outright even with approval already given**, so hand the exact command to the owner to run via `!<command>` rather than expecting to run it directly.
+- Repository: `git@github.com:Muse-Kinetics/boppad-editor.git` — **live and public**, `main` at `70e166d`, tagged `v1.3.1` with a public GitHub Release carrying signed Windows and notarized Mac assets. 1.3.0 was never published; the history started at `e5ab1d6` tagged `v1.2.0`. Every future commit/push/force-push/tag move still needs the owner's explicit approval (see guidelines.md) — **and in this environment, Claude Code's auto-mode classifier blocks those git operations outright even with approval already given**, so hand the exact command to the owner to run via `!<command>` rather than expecting to run it directly.
 
 ## Root Build / Run (npm workspaces)
 
@@ -68,8 +68,9 @@ menu, prefixed `BopPad:` so they're findable in a larger multi-root workspace.
 - `npm run package-mac-dist` → `release-mac.js` — full: build, sign app, package DMG, sign DMG, notarize, staple, regenerate channel metadata.
 - `npm run notarize-dmg` → `release-mac.js --skip-build --skip-package` — sign/notarize/staple an existing DMG.
 - `npm run package-win` → `npm run build && electron-builder build --win --x64 --publish never` — signed NSIS (needs local `signtool.exe`; `win.sign` → `./signWindows.js`).
-- `npm run publish-github-mac` → `node publish-github.js --platform mac` — publish mac artifacts to GitHub Releases (`Muse-Kinetics/boppad-editor`).
-- `npm run publish-github-win` → `node publish-github.js --platform win` — publish Windows artifacts to GitHub Releases.
+- `npm run publish-github-mac -- --draft` → `node publish-github.js --platform mac --draft`: uploads mac artifacts to a draft GitHub Release (`Muse-Kinetics/boppad-editor`). Drop `--draft` only when you mean to publish immediately.
+- `npm run publish-github-win -- --draft` → same for the Windows artifacts.
+- **Read `apps/desktop/RELEASING.md` before publishing anything.** It carries the release SOP: artifact names must never contain a space (GitHub rewrites spaces to dots and breaks the updater), both platforms go on the same release before it is published, only the owner publishes or tags, and after publishing all four updater URLs must return 200.
 
 ## Firmware Package (`packages/boppad-js-api`)
 
@@ -77,7 +78,7 @@ menu, prefixed `BopPad:` so they're findable in a larger multi-root workspace.
 
 ## Required Environment Variables
 
-- `BP_WEB_SSH_SERVER` / `BP_WEB_SSH_LOCATION` — web deploy target (`user@host`, and the absolute path to the directory the site serves). Set both in the local `.env`; the live values are not recorded in this repository. Optional `BP_WEB_<TARGET>_SSH_*` (e.g. `DEV`) and `BP_WEB_REMOTE_GROUP` (default `www-data`). The shared `KB_WEB_*` / `KB_*` vars are honored as fallbacks. See `.env.example`. Source before deploying: `set -a; source .env; set +a`.
+- `BP_WEB_SSH_SERVER` / `BP_WEB_SSH_LOCATION` — web deploy target (`user@host`, and the absolute path to the directory the site serves). Set both in the local `.env`; the live values are not recorded in this repository. Optional `BP_WEB_<TARGET>_SSH_*` (e.g. `DEV`) and `BP_WEB_REMOTE_GROUP` (default `www-data`). The shared `KB_WEB_*` / `KB_*` vars are honored as fallbacks. See `.env.example`. The deploy script reads the root `.env` itself, so there is no need to source it by hand.
 - `APPLE_KEYCHAIN_PROFILE` — stored `xcrun notarytool` keychain profile for notarization (see `apps/desktop/.env.example`). If there's no `.env` on the machine, pass it inline: `APPLE_KEYCHAIN_PROFILE=<profile> npm run package-mac-dist`. Check the profile and Apple account first with `xcrun notarytool history --keychain-profile <profile>`; a 403 means the developer agreement needs accepting.
 - GitHub token for `publish-github.js` (e.g. `GH_TOKEN` / `GITHUB_TOKEN`) — for GitHub Releases publishing.
 - Apple notarization credentials live in the gitignored `.env`. Keep them local; never commit `.env`.
@@ -94,8 +95,10 @@ menu, prefixed `BopPad:` so they're findable in a larger multi-root workspace.
 - **`npm run deploy:web`** (real, production-overwriting) — run twice for real (2026-08-05 initial ship, 2026-08-06 version-display fix); confirmed via SSH both times. Dry-run first each time, as a matter of habit, not because it's still unverified.
 - **Chunked firmware update** — hardware-validated end-to-end on a physical BopPad on both macOS (2026-08-03) and Windows (2026-08-04/05).
 - `gh release upload` via `publish-github-win`/`publish-github-mac` — both platforms' installer artifacts confirmed present on the live `v1.2.0` GitHub Release.
+- **`npm run deploy` from `apps/web`** (real, production-overwriting): run again 2026-12-03 for the 1.3.1 ship. Verified over HTTPS afterwards: the served editor reports 1.3.1, `midi-frame.html` is served, the siblings survived, and `products/boppad/firmware/currentVersion.json` flipped to editor 1.3.1 / firmware 3.0.4. The best-effort `chgrp www-data` step failed with "Operation not permitted" on both directories; files land 0644 and serve correctly, so this is cosmetic, but the tree is group `mk` rather than `www-data`.
+- **v1.3.1 GitHub Release**: created as a draft, assets uploaded with `gh` directly rather than `publish-github.js` (which still named the space-separated artifacts at the time), published by the owner, then all six asset URLs confirmed 200 with sizes matching the channel files.
 
 ## Not Yet Wired / Unverified
 
-- **`release-mac.js` writing `app-update.yml`** (2026-11-24) hasn't been through a full signed build yet; check `Contents/Resources/app-update.yml` in the built app and run Check for Updates from it.
+- **Check for Updates from an *installed* build** is still unverified on both platforms. The file itself is no longer in doubt: the notarized 1.3.1 Mac build has `Contents/Resources/app-update.yml`, and the Windows build has it too. What has never been exercised is the full path from an installed app.
 - **Cloudflare cache purging is manual** — no Cloudflare API token exists in `.env`/`.env.example`, so a stale `bundle.js` (7-day `max-age`) after a deploy needs CDN dashboard access to purge immediately; otherwise it self-resolves within 7 days. `index.html` itself is never cached (`cf-cache-status: DYNAMIC`), so this only affects `bundle.js`/`style.css`/etc., not the page shell.

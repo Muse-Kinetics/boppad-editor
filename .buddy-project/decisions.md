@@ -122,7 +122,7 @@ Owner decisions were recorded 2026-08-01 at the start of the migration; see also
 
 - Decision: after the `--dir` universal build, `release-mac.js` writes `Contents/Resources/app-update.yml` (`build.publish[0]` plus `updaterCacheDirName`) before signing. `--skip-build` fails if the file is missing.
 - Rationale: electron-builder 23 only writes it on mac when the targets include dmg or zip. The `--dir` plus `--prepackaged` flow has neither, so 1.2.0 for Mac shipped without it (GitHub #2).
-- Consequence: Mac updates should work from the next release, though this hasn't been through a full signed build yet. 1.2.0 Mac users have to update by hand once.
+- Consequence: Mac updates should work from the next release. Confirmed as far as the build goes: the notarized 1.3.1 DMG carries `Contents/Resources/app-update.yml` (2026-12-03). Running Check for Updates from an installed build is still untested. 1.2.0 Mac users have to update by hand once.
 
 ## Curve library: local saved curves plus the device's four slots in one menu (2026-11-25)
 
@@ -205,3 +205,14 @@ The Mac session applied the Windows patch to 64c8c7e on macOS 26.3 and tested it
 - **The recovery path never fired on macOS, as predicted.** No "reacquired" lines, no "taking a new MIDI session", and one page load for the whole session: both of the flash's re-enumerations handed the document its ports promptly, so nothing needed recovering. That is the platform difference the whole design turns on, now measured rather than assumed.
 - **Hands-off checks** (reported earlier the same day): clean build with the frame in `renderer/`, startup through the frame, exactly one session frame, `SessionAccess`, CoreMIDI naming the device exactly `BopPad` in both directions so `webmidi.js`'s exact match holds, thru outputs opened inside the frame, correct version display, and the timestamp translation working for solo and user tables.
 - **Preset send, MIDI thru and hot-plug were confirmed by the owner's own use, not from a log.** Worth recording as exactly that: the instance being logged was not the one he unplugged, so for macOS "a replug reconnects" rests on his observation. The reasoning behind it is sound and consistent with everything measured: the recovery only runs when the device's input is present and its output is missing, and macOS returns both.
+
+## Release asset names are hyphenated, never spaced (2026-12-03)
+
+GitHub rewrites a space in a release asset name to a dot. An asset uploaded as `BopPad Editor Setup 1.3.1.exe` is served as `BopPad.Editor.Setup.1.3.1.exe`, while `latest.yml` still asks for the name it was built with, so `electron-updater` gets a 404 and the update is silently invisible to users.
+
+- **v1.2.0 shipped with exactly that mismatch on Windows.** Its published `latest.yml` names `BopPad-Editor-Setup-1.2.0.exe` while the asset is `BopPad.Editor.Setup.1.2.0.exe`. The Mac channel escaped it only because someone hand-edited that one yml to the dotted name. This is the most likely explanation for Check for Updates never having been confirmed working from an installed build.
+- **Fixed at the source, not at upload time.** `nsis.artifactName` and `dmg.artifactName` in `apps/desktop/package.json` now produce `BopPad-Editor-Setup-${version}.${ext}` and `BopPad-Editor-${version}-${arch}.${ext}`, so the built file has no space to mangle.
+- **One source of truth.** `apps/desktop/artifact-names.js` expands those same templates for `release-mac.js` and `publish-github.js`, so the built file, the channel file and the uploaded asset cannot drift apart. It throws on a name containing a space.
+- **Checked before every upload.** `publish-github.js` now refuses to run unless the channel file's `url` and `path` name the exact installer being uploaded, at the same byte size, for the same version. Verified against four deliberate failures: the dotted v1.2.0 name, a stale size (a channel not regenerated after signing), a leftover previous version, and an unset `artifactName`.
+- Rejected: hand-editing both ymls to GitHub's dotted names each release, which was the de facto 1.2.0 practice. It has to be redone every time, by whoever remembers, and it depends on GitHub's mangling rule staying the same.
+- v1.3.1 was uploaded under the hyphenated names before the scripts were fixed, by staging renamed copies and editing the url and path in `latest-mac.yml`. The DMG bytes were never touched, so its sha512 and its stapling are intact.

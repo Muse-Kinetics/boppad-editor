@@ -12,6 +12,7 @@ const { execFileSync } = require("child_process");
 const yaml = require("js-yaml");
 const { appBuilderPath } = require("app-builder-bin");
 const packageJson = require("./package.json");
+const { assertUploadable, macDmg } = require("./artifact-names");
 
 const args = new Set(process.argv.slice(2));
 
@@ -54,7 +55,8 @@ function ensureExists(filePath, label) {
 }
 
 function resolveDmgPath() {
-    const preferredPath = path.resolve(releaseDir, `${productName}-${version}-universal.dmg`);
+    const expectedName = macDmg();
+    const preferredPath = path.resolve(releaseDir, expectedName);
     if (fs.existsSync(preferredPath)) {
         return preferredPath;
     }
@@ -62,11 +64,11 @@ function resolveDmgPath() {
     const candidates = fs
         .readdirSync(releaseDir)
         .filter((fileName) => fileName.endsWith(".dmg"))
-        .filter((fileName) => fileName.startsWith(`${productName}-${version}`))
+        .filter((fileName) => fileName.includes(version))
         .sort();
 
     if (candidates.length === 0) {
-        throw new Error(`No DMG artifact found in ${releaseDir}`);
+        throw new Error(`No DMG artifact found in ${releaseDir}; expected ${expectedName}`);
     }
 
     return path.resolve(releaseDir, candidates[candidates.length - 1]);
@@ -186,7 +188,8 @@ function regenerateChannelMetadata(dmgPath) {
     ensureExists(channelPath, "latest-mac.yml channel file");
 
     const channel = yaml.load(fs.readFileSync(channelPath, "utf8"));
-    const dmgName = path.basename(dmgPath);
+    // assertUploadable because this basename becomes the url the updater requests.
+    const dmgName = assertUploadable(path.basename(dmgPath));
 
     // Normalize the channel to the ACTUAL signed/stapled dmg by its real
     // basename, rather than matching on the url electron-builder wrote.
@@ -194,7 +197,7 @@ function regenerateChannelMetadata(dmgPath) {
     // filename (e.g. spaces normalized to hyphens); matching on it would silently
     // skip the update and leave the stale pre-signing sha512 in place, which
     // electron-updater then rejects. This is also exactly the name publish-github
-    // uploads (`${productName}-${version}-universal.dmg`), so they stay in sync.
+    // uploads, derived from the same artifactName template, so they stay in sync.
     if (Array.isArray(channel.files) && channel.files.length > 0) {
         channel.files = channel.files.map((file) =>
             file && typeof file.url === "string" && file.url.endsWith(".dmg")

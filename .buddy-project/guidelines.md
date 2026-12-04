@@ -7,9 +7,10 @@
 > owner has approved that specific action. Preparing, editing, and
 > staging changes is fine; turning them into commits or publishing them is not, absent
 > a clear go-ahead. A broad "do the work" instruction is NOT commit approval. The repo
-> **is now live**: `main` is a single reconciled commit (`e5ab1d6` as of 2026-08-05),
-> pushed to `Muse-Kinetics/boppad-editor`, tagged `v1.2.0`, with a public GitHub
-> Release. Approval is still required for every future commit/push/force-push/tag
+> **is now live and public**: `main` is at `70e166d` (2026-12-01), pushed to
+> `Muse-Kinetics/boppad-editor`, tagged `v1.3.1` with a public GitHub Release.
+> History began as a single reconciled squash (`e5ab1d6`, 2026-08-05, tagged
+> `v1.2.0`). Approval is still required for every future commit/push/force-push/tag
 > move, not just the initial squash. When in doubt, stop and ask.
 >
 > **In practice, in Claude Code: even with explicit owner approval given in-session,

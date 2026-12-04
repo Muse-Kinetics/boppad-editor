@@ -51,6 +51,7 @@
       "target": "dmg"
     },
     "dmg": {
+      "artifactName": "BopPad-Editor-${version}-${arch}.${ext}",
       "contents": [
         {
           "x": 130,
@@ -63,6 +64,9 @@
           "path": "/Applications"
         }
       ]
+    },
+    "nsis": {
+      "artifactName": "BopPad-Editor-Setup-${version}.${ext}"
     },
     "win": {
       "timeStampServer": "http://timestamp.globalsign.com/tsa/advanced",

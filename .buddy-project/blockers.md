@@ -3,9 +3,18 @@
 
 ## Active Blockers
 
-- **Mac notarization (2026-11-25).** Apple returns HTTP 403, "A required agreement is missing or has expired." The team account holder has to accept the updated agreement at developer.apple.com before `package-mac-dist` or `notarize-dmg` can finish. Signing works; only notarization is blocked.
 - **If even a new MIDI session comes up without the device's output port, the editor still falls back to reloading itself.** That path is proven and costs unsaved work, and it has not been seen since the frame went in: it is a backstop for a case nobody has reproduced. Worth deleting if it stays unused, worth keeping while the frame approach is new.
-- 1.2.0 Mac installs have no updater config, so those users have to download 1.3.0 by hand. No release we ship can fix that for them.
+- **1.2.0 Mac installs have no updater config at all**, so those users still have to download 1.3.1 by hand. No release we ship can fix that for them. This does NOT apply to Windows: 1.2.0 Windows installs could not update either, but for a different and now fixed reason (asset-name mangling, see decisions.md), and they resolve the 1.3.1 files correctly as of 2026-12-03.
+
+## Resolved 2026-12-03: Mac notarization
+
+Apple had been returning HTTP 403, "A required agreement is missing or has expired", which blocked `package-mac-dist` and `notarize-dmg` from 2026-11-25. The agreement was accepted and the Mac session notarized 1.3.1 from 70e166d: submission 1f180277-3437-45d7-a6fe-f716f3f61271 accepted, stapled, `stapler validate` passes, and spctl accepts both the DMG and the app as Notarized Developer ID for Kesumo, LLC (J372N6RANB). Signing was never the problem; only notarization was.
+
+## Resolved 2026-12-03: the web deploy could not read its own credentials
+
+`apps/web/scripts/deploy-build.js` never loaded the monorepo's `.env`, unlike `release-mac.js` and `publish-github.js`, which both load it explicitly. `BP_WEB_SSH_SERVER` and `BP_WEB_SSH_LOCATION` are present in `.env`, so the script exited with "Set BP_WEB_SSH_SERVER and BP_WEB_SSH_LOCATION ... before deploying the web build" while both were in fact already set. The only way to deploy was to export them by hand first.
+
+Fixed with the same one-line dotenv load the sibling scripts use. `npm run deploy -- --dry-run` now resolves the target and prints what it would do. `dotenv` is declared by `apps/desktop` and hoisted to the root `node_modules`, so it resolves from `apps/web` without a lockfile change; declaring it in `apps/web/package.json` as well would need an `npm install`.
 
 ## Resolved (2026-08-05) — Dropbox sync gap between Mac and Windows squash commits
 

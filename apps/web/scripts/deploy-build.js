@@ -32,6 +32,8 @@ const { spawnSync } = require('child_process');
 const buildDir = path.resolve(__dirname, '..', 'build');
 const webPackageRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(webPackageRoot, '..', '..');
+// .env lives at the monorepo root, same as release-mac.js and publish-github.js.
+require('dotenv').config({ path: path.join(repoRoot, '.env'), quiet: true });
 const remoteGroup =
   process.env.BP_WEB_REMOTE_GROUP
   || process.env.KB_WEB_REMOTE_GROUP

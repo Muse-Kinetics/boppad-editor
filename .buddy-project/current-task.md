@@ -1,14 +1,14 @@
 <!-- buddy:visibility=public -->
 # Current Task
 
-## In progress (2026-11-25, version revved 2026-12-01): v1.3.1 test build
+## Shipped (2026-12-03): v1.3.1
 
-1.3.0 was code-complete on Mac and owner-tested with a BopPad; the version was revved to **1.3.1** on 2026-12-01 when the Windows hot-plug work and the double-open fix landed on top of it, so 1.3.0 never shipped publicly. Plan: a signed, notarized Mac DMG goes to the people who reported the bugs, the Windows side builds and tests the same commit, then public release. Nothing is published yet.
+1.3.0 was code-complete on Mac and owner-tested with a BopPad; the version was revved to **1.3.1** on 2026-12-01 when the Windows hot-plug work and the double-open fix landed on top of it, so 1.3.0 never shipped publicly. It is now released: commit 70e166d, tag `v1.3.1`, a public GitHub Release with signed Windows and notarized Mac assets, and the web editor deployed. Details in the sections below.
 
 **What's in 1.3.1:**
 1. **Renderer crash ("editor goes blank").** Both triggers are gone: NexusUI is replaced by `curveSlider.js` (no AudioContext anywhere in the bundle), and the `BopPad` output now waits for the port to open before sending. Underlying cause and evidence in decisions.md and corrections.md.
 2. **Unclickable controls on Mac** (GitHub #1). Drag region limited to a 44px `.titlebar-drag` strip. Owner click-tested 2026-11-24.
-3. **Check for Updates on Mac** (GitHub #2). `release-mac.js` writes `app-update.yml` before signing. Still needs checking in a real signed build.
+3. **Check for Updates on Mac** (GitHub #2). `release-mac.js` writes `app-update.yml` before signing, and the notarized 1.3.1 build confirms the file is present. Running Check for Updates from an installed 1.3.1 Mac build is still untested.
 4. **Curve library** (`curveLibrary.js`). One curve menu with a User group (saved locally, editable offline) and a Device group (the BopPad's 4 user tables), destination buttons 1 to 4 to send a curve to a slot, JSON import/export, one-time migration of old `_boppadusertables_User_Table_N` entries. Single curves only (owner's call).
 5. **Windows firmware update and hot-plug (2026-12-01).** The owner hit "it didn't detect the bootloader", then "unplug and replug, Update Firmware does nothing". One Chromium fault underneath all of it, plus two real bugs of our own, all fixed and hardware-validated. Ours: sends went out on bootloader ports whose `open()` had not resolved, which crashed the renderer as the 566-chunk transfer began; and `pollPort` waited forever with no timeout, which is why a stuck update showed no error. Chromium's: its Windows MIDI backend enumerates devices once per device-change event and never retries, so a device re-enumerating on USB gets its input registered and its output missed, permanently, leaving the editor able to see a BopPad it cannot send to.
 6. **The editor's MIDI session moved into a child frame** (`midi-frame.html` + `midiSession.js`). The editor no longer holds a `MIDIAccess` of its own, because a document cannot release one, so recovering a re-enumerated device used to mean reloading the editor and losing unsaved work. Replacing a frame gets a freshly enumerated port list instead and leaves the document alone. An unplug and replug now reconnects in under five seconds with nothing lost, and a firmware update no longer reloads mid-flight either. Full reasoning and what it is careful about are in decisions.md; what still needs testing is in blockers.md.
@@ -21,14 +21,57 @@
 11. **Double-open fix for User Tables and Preferences** (from the Mac session, tested here 2026-12-01). `app.js` built a new `VanillaModal` on every open of either window, so stale document listeners stacked up and a second open while one was showing threw `Cannot read properties of null (reading 'appendChild')`. One instance is now created lazily and shared, with a `modal.isOpen` guard, and the class swap and onOpen callbacks are unchanged. Windows: 10/10 on a probe covering both windows and both routes, and a negative control on the pre-patch code scores 6/10, so the probe is not vacuous. Preferences had the same bug, which the probe confirms independently. In a browser the open modal intercepts pointer events, so a real second click cannot reach the button there: that route needed a dispatched click, which is what the Electron menu does.
 12. **Version revved to 1.3.1** (2026-12-01): `apps/web/package.json`, `apps/desktop/package.json`, `BOPPAD_EDITOR_VERSION` in `app.js`, the static placeholder in `index.html`, and a new `release-notes.md` section. The running app reports 1.3.1 from all three of `app.getVersion()`, the global and the title bar. The deploy generates `currentVersion.json` from `apps/web/package.json`, so the online version check follows automatically.
 
-**Next:**
-- **Mac DMG: blocked on Apple.** Notarization returns HTTP 403 ("A required agreement is missing or has expired"); the team account holder has to accept the updated agreement at developer.apple.com. Then `npm run package-mac-dist` from `apps/desktop` with `APPLE_KEYCHAIN_PROFILE` set, and check the result (spctl, `app-update.yml` present, Check for Updates).
-- **Windows** builds and tests the same commit, see handoff.md.
+**Status, and what is left:**
+- **Mac notarization: unblocked and done.** It had returned HTTP 403 ("A required agreement is missing or has expired") until the agreement was accepted at developer.apple.com. The Mac session then built 1.3.1 from 70e166d with `APPLE_KEYCHAIN_PROFILE=<profile> npm run package-mac-dist`: notarization accepted (submission 1f180277-3437-45d7-a6fe-f716f3f61271), stapled, `stapler validate` passes, spctl accepts both the DMG and the app as Notarized Developer ID for Kesumo, LLC (J372N6RANB), universal x86_64 plus arm64, and `Contents/Resources/app-update.yml` present. That last item also closes the 2026-11-24 unknown about `release-mac.js` writing `app-update.yml` in a real signed build. Whether Check for Updates then works from an *installed* 1.3.1 Mac build is still untested.
 - **Firmware update and hot-plug: broken on Windows 2026-12-01, fixed, and validated on both platforms.** Windows: seven clean flashes and four real cable pulls, the last of each recovering without reloading the editor at all. macOS 26.3: the same patch flashes a BopPad in about 40 seconds with the recovery path never firing, which is the platform difference the design turns on; preset send, MIDI thru and hot-plug confirmed by the owner's own use. See items 5 and 6 above and decisions.md.
-- **Everything is consolidated into the Windows working tree and is uncommitted, pending owner review.** That now includes the Mac session's User Tables layout work, its `tasks.json` macOS block and its `commands.md` note, applied here from a delta patch and re-verified on Windows (13/13 targeted checks, desktop 12/12, web 7/7 in Chrome and Edge). The Mac tree still has the same changes applied if a comparison is wanted, so whichever tree commits, the other should be cleaned rather than committed on top.
-- **The commit message is drafted and scored.** Full text in the session, 5 paragraphs, and it scores 16/16 above 90 against public-comms after the comment trim (the first draft failed on no first person, hard wrapping, and length; the code comments were the only other failing item). Nothing is committed: POLICY-00 wants the owner's approval for that specific commit.
-- Then commit/tag/publish (owner-gated) and deploy the web editor.
+- **The two trees were reconciled before the commit.** The Windows working tree held everything, including the Mac session's User Tables layout work, its `tasks.json` macOS block and its `commands.md` note, applied here from a delta patch and re-verified on Windows (13/13 targeted checks, desktop 12/12, web 7/7 in Chrome and Edge). The Mac tree held the same changes, so it was reset to 70e166d rather than committed on top.
+- **Committed and pushed as 70e166d** (2026-12-01), `BopPad Editor 1.3.1: hot-plug on Windows, and the MIDI session in a frame`, 22 files and 1030 insertions, no attribution trailers. The owner ran the commit, the amend that folded in the Mac double-open patch and the 1.3.1 rev, and the force push himself. The message scored 16/16 against public-comms. origin/main is at 70e166d, so the Mac resets to it rather than committing on top.
+- **Hardware check done on Windows, 2026-12-02, 6/6.** `probe-device-tables.mjs` with a BopPad attached (firmware 3.0.4, editor reporting 1.3.1): the device four tables arrive in the curve menu under a Device optgroup, the MIDI thru list fills in with 9 ports, and a double open of both User Tables and Preferences is clean with hardware present. No uncaught errors or crashes in the run. Screenshot at `~/editor-test-harness/shots/device-tables-win.png`. Eric also confirmed by hand that both windows open and a firmware update completes. Nothing in 70e166d is unverified now.
 - Later: upgrade Electron. 28 is EOL, and two Chromium faults we work around are still in it: the one behind the renderer crash, and the single-shot MIDI device enumeration behind the hot-plug fault. Whether a newer Chromium fixes the second one is unchecked.
+
+## v1.3.1 GitHub release (2026-12-03)
+
+Draft release at https://github.com/Muse-Kinetics/boppad-editor/releases/tag/untagged-5c06d2c42ad7994144b7, tag `v1.3.1` targeted at 70e166d. The tag is not created until the draft is published.
+
+Windows installer verified: Authenticode Valid, KMI Music, Inc. via Certum Code Signing 2021 CA, GlobalSign timestamp, FileVersion 1.3.1, SHA-256 B5DD93215F3EC4CF50F281336509B91659D959EB5A80EE4C3CA9B1C395A181B7. Extracted app.asar and compared against 70e166d: apps/desktop/index.js, preload.js and midi-frame.html byte-identical, bundle carries BOPPAD_EDITOR_VERSION="1.3.1" and the memoized single modal instance with the isOpen guard.
+
+Mac files came from editors-sd via scp in ~/boppad-1.3.1-mac/. All three SHA-256 sums match what they reported, and the sha512 in latest-mac.yml matches the DMG on disk, so the manifest really was regenerated for the stapled DMG.
+
+**Asset naming, and a 1.2.0 bug this fixes.** GitHub replaces spaces in asset names with dots. On v1.2.0 the Mac manifest had been hand-edited to the dotted name so it resolved, but the Windows manifest still says `BopPad-Editor-Setup-1.2.0.exe` while the asset is `BopPad.Editor.Setup.1.2.0.exe`, which is a 404 for the updater and is the likely reason Check for Updates from an installed 1.2.0 build was never confirmed. For 1.3.1 we uploaded hyphenated, space-free names so there is nothing to mangle: `BopPad-Editor-Setup-1.3.1.exe` and `BopPad-Editor-1.3.1-universal.dmg` plus blockmaps. `latest.yml` needed no edit since electron-builder already writes hyphens; `latest-mac.yml` had its url and path changed from the space-named file to the hyphenated one, bytes of the DMG untouched so the sha512 still matches. Verified after upload that GitHub stored all six names unchanged and that both manifests round-trip identical to what was staged.
+
+`publish-github.js` used to hardcode the space-named artifacts, so `npm run publish-github-win|mac` would have reproduced the mismatch. Fixed the same day, see decisions.md.
+
+The owner published it the same day. The URL verification is in the published-and-verified section below.
+
+### Release notes, the changelog, and web coordination (2026-12-03)
+
+The draft's notes now cover everything since v1.2.0, not just 1.3.1, because 1.3.0 was never published to GitHub and anyone updating from 1.2.0 jumps straight to 1.3.1. Four commits separate the two tags: e77a220 (project docs, plus three web fixes that had been live since August), 3a9ba13 and 64c8c7e (1.3.0), and 70e166d (1.3.1). The only user-facing item missing from the existing bullets was the version text painting on load rather than waiting for the device, which is now a 1.3.0 bullet in both the draft and the changelog.
+
+The changelog is `apps/desktop/build-assets/release-notes.md`. electron-builder picks it up automatically because it sits in `buildResources`, and embeds it into the `releaseNotes` field of latest.yml and latest-mac.yml.
+
+**It reaches nobody at runtime.** `modules/updater.js` handles `update-available` with a fixed dialog ("Found updates, do you want update now?") and ignores the info object, so the embedded notes are never displayed. That is why the ymls already uploaded were left alone: regenerating them to carry the new text would change nothing a user sees, and would mean re-uploading assets for no effect. Worth fixing separately by passing `info.releaseNotes` into that dialog, after which keeping the file current starts to matter.
+
+Edit the draft at https://github.com/Muse-Kinetics/boppad-editor/releases/edit/468319429 (release id 468319429, stable across edits, unlike the untagged- URL which changes).
+
+`company-web` has been briefed and asked to hold until the release is published: the asset name change away from the dotted 1.2.0 pattern, the new download URLs, the releases/latest redirect as a stable alternative, the web editor being 1.3.1 with currentVersion.json derived from apps/web/package.json, and a request to take down any site copy still repeating the chrome://flags MIDI advice. Asked them back for which surfaces they own and whether that advice appears anywhere on the sites.
+
+### Web deploy facts, confirmed by dry run (2026-12-03)
+
+Target comes entirely from `BP_WEB_SSH_SERVER`/`BP_WEB_SSH_LOCATION` in the root `.env`, which is where the live host and path stay; they are deliberately not recorded here. It is a push from whoever runs `npm run deploy` in `apps/web`. Upload and overwrite only, never `--delete`, so `BopPadEditorWIN.zip`, `mac/`, `win/`, `web/` and `factoryPresets*.json` survive.
+
+The online version-check manifest is written to `products/boppad/firmware/currentVersion.json`, a sibling of `editor/` and not inside it, and would read editor 1.3.1, firmware 3.0.4. Not to be confused with the editor's bundled `editor/firmware/currentVersion.json`, which is a different schema for the local firmware updater. company-web was told which one to check.
+
+`apps/web/build/` is already current for 1.3.1: bundle reports `BOPPAD_EDITOR_VERSION="1.3.1"`, the single-instance modal fix is compiled in, and `build/midi-frame.html` is byte-identical to the source. A fresh `npm run build` before deploying is still the safer habit. **Nothing has been deployed.**
+
+### v1.3.1 published and verified (2026-12-03 21:08 UTC)
+
+https://github.com/Muse-Kinetics/boppad-editor/releases/tag/v1.3.1, tagged at 70e166d, marked Latest. All six asset URLs return 200 with sizes matching the manifests (exe 77,450,144; dmg 174,605,375), the published latest.yml and latest-mac.yml are byte-identical to what was staged, and the version-independent `releases/latest/download/latest*.yml` paths resolve too.
+
+**The 1.2.0 diagnosis is now proven rather than inferred.** On v1.2.0, `BopPad-Editor-Setup-1.2.0.exe`, the name its own latest.yml asks for, returns 404, while the asset that exists, `BopPad.Editor.Setup.1.2.0.exe`, returns 200. That is the Windows auto-update failure, confirmed by request.
+
+**This release repairs it retroactively.** electron-updater reads the newest release's manifest, not the one its own build shipped with, so installed 1.2.0 apps on both platforms now resolve to the 1.3.1 files correctly. Nobody has to be reinstalled by hand. Worth a line in support copy if customers reported updates never appearing.
+
+company-web has been told to proceed on the download pages, and told explicitly that the web deploy has not happened, so the currentVersion.json check does not gate their page edits.
 
 ---
 

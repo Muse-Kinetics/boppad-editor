@@ -17,6 +17,7 @@ Version 1.3.0
 - User tables: import and export your saved curves as a file
 - Mac: fixed buttons and labels that couldn't be clicked, including Keyboard (show) and the quadrant headers
 - Mac: fixed Check for Updates
+- Versions are shown as soon as the window opens instead of waiting for the BopPad to answer
 
 
 Version 1.2.0
